@@ -80,6 +80,10 @@ list, stop and ask.
 - **On Linux `by_program` covers every process for CPU and memory**, and only the user's own for
   disk writes. The spawn trace misses more of the very shortest processes there (a `true`, a
   `git --version`), so a spawner's rate is a floor, not a count.
+- **On Linux a `by_program` row may be a systemd unit or a container**, not a program:
+  `nginx.service`, `org.gnome.Terminal`, `docker 649842f172ba`. Look a unit up with
+  `systemctl status` (a `*` in the name stands for a random part, and `systemctl` takes it as it
+  is written) and a container with `docker ps`. On Alpine `busybox sleep` is the `sleep` command.
 - **Memory footprint includes compressed and swapped pages**, so a program holding 20 GB it has
   not touched for an hour still shows as 20 GB. That is the number that matters for swap.
 - **A burst is not a habit.** One sample over the limit is "watch"; three running is "worse".

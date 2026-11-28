@@ -127,6 +127,19 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
   and swapped pages included) and bytes written, read at the start and end of the window. On
   Linux they come from `/proc/<pid>/stat`, `status` and `io`; memory is what is the process's
   alone, in RAM or swapped out, so shared libraries and file cache are not charged to anyone.
+- **What a row is called.** On macOS an app's helpers count as the app. Linux has no apps, so a
+  process is filed under the systemd unit or the container that `/proc/<pid>/cgroup` says it is
+  in: `paperless.service`, `org.gnome.Terminal`, `docker 649842f172ba` (the short id `docker ps`
+  shows; also containerd, podman, CRI-O and Kubernetes pods). Everything inside a container is
+  the container's. A part of a unit's name that was drawn at random becomes `*`
+  (`hc-hold-51675f08.service` is `hc-hold-*.service`), so the same job is the same row in every
+  sample. A process in no unit of its own (a login session, a terminal's tab, anything
+  `systemd-run` named for you) is named by its program, as before. Unit names are chosen by
+  whoever starts them, so they are redacted like a command line.
+- **BusyBox and toybox.** Every command on Alpine is one program. When the program really is
+  `busybox` or `toybox`, the command is taken from the first word of its command line if that is
+  a short plain word: `busybox sleep`. Nowhere else is that word believed, since a process sets
+  it itself.
 - **Machine numbers.** On macOS `host_statistics64` for memory and the compressor,
   `host_statistics` for CPU, `sysctl` for swap and the memory pressure level, `statvfs` for disk.
   On Linux `/proc/stat` and `/proc/meminfo`, where free memory is what the kernel could hand out
@@ -146,6 +159,9 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
 - On Linux, CPU and memory by program cover every process, and disk writes cover your own unless
   you run culprit with `sudo`. The kernel's own threads are left out. Where `/proc` is mounted
   with `hidepid`, other users' processes are hidden from all of it.
+- Which container `docker 649842f172ba` is. culprit reads the id from the kernel and does not ask
+  Docker or containerd for the name: `docker ps` will tell you. Run inside a container, it usually sees
+  no units at all and names programs.
 - The load average. On recent macOS it can read in the hundreds while half the CPU is idle, so
   culprit reports CPU shares and process starts and leaves it out.
 
