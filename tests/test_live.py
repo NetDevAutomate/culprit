@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from culprit import cli, procs, system
+from culprit import _netlink, cli, procs, system
 
 pytestmark = pytest.mark.skipif(procs.OS_NAME is None, reason="culprit reads macOS and Linux")
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="a check against macOS's own tools")
@@ -139,12 +139,36 @@ def test_cpu_and_disk_are_sane():
     assert 0 < disk.free_gb < disk.total_gb
 
 
+@linux
+def test_the_kernel_tells_of_every_short_lived_process_this_one_starts():
+    # Arrange: skipped where the kernel sends no events (a container, or not root before Linux 6.6)
+    try:
+        feed = _netlink.Feed()
+    except OSError as problem:
+        pytest.skip(f"the kernel sends no process events here: {problem}")
+    try:
+        # Act: twenty processes far too short to see by listing /proc
+        children = [subprocess.Popen(["true"]) for _ in range(20)]
+        for child in children:
+            child.wait()
+        events = list(feed.events(time.monotonic() + 0.5))
+    finally:
+        feed.close()
+    # Assert: each one's fork names this process as its parent, and each one's exec and exit are there
+    started = {child.pid for child in children}
+    heard = lambda kind: {pid for event, pid, _parent in events if event == kind}
+    assert started <= {pid for event, pid, parent in events if event == _netlink.FORK and parent == os.getpid()}
+    assert started <= heard(_netlink.EXEC) and started <= heard(_netlink.EXIT)
+    assert feed.lost == 0
+
+
 def test_trace_command_prints_json(capsys):
     # Act
     code = cli.main(["trace", "-s", "1", "--json"])
     # Assert
     out = capsys.readouterr().out
     assert code == 0 and '"spawners"' in out and '"per_second"' in out
+    assert json.loads(out)["feed"] in ("events", "polling")
 
 
 def test_a_sample_says_which_system_it_was_taken_on(capsys):
