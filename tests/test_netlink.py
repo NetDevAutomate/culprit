@@ -191,6 +191,19 @@ def test_opening_subscribes_and_waits_for_the_kernel_to_say_yes():
 
 
 @little_endian
+def test_an_answer_under_the_kernels_own_number_is_still_a_yes():
+    # Arrange: what Linux 7.0 sent an ordinary user who asked under number 4242. The kernel
+    # numbers its answers itself (here 469) and does not send ours back
+    answer = bytes.fromhex("4c00000003000000d5010000000000000100000001000000d5010000010000002800000000000000"
+                           "000000004a39e4134b240200000000000000000000000000000000000000000000000000")
+    sock = FakeSocket(answer)
+    # Act
+    feed = _netlink.Feed(socket_factory=lambda: sock, seq=4242, clock=ticking(0.01))
+    # Assert
+    assert not sock.closed and feed.lost == 0
+
+
+@little_endian
 def test_a_kernel_that_refuses_the_subscription_is_an_error_and_the_socket_is_closed():
     # Arrange
     sock = FakeSocket(ack(seq=77, error=errno.EPERM))

@@ -125,8 +125,8 @@ class Feed:
             raise
 
     def _await_answer(self, seq: int, clock) -> None:
-        """Read until the kernel answers our request. Events that arrive first are from before
-        the watch began, and are dropped."""
+        """Read until the kernel answers a request to listen. Events that arrive first are from
+        before the watch began, and are dropped."""
         deadline = clock() + ANSWER_WITHIN
         while True:
             left = deadline - clock()
@@ -134,17 +134,19 @@ class Feed:
                 raise OSError(errno.ETIMEDOUT, "the kernel did not answer: process events are not sent to a container")
             self._sock.settimeout(left)
             try:
-                error = parse_acks(self._sock.recv(65536)).get(seq)
+                answers = parse_acks(self._sock.recv(65536))
             except socket.timeout:
                 continue
             except OSError as problem:
                 if problem.errno != errno.ENOBUFS:
                     raise
                 continue  # a flood from before the watch began; the answer may be among what was dropped
-            if error is not None:
-                if error:
-                    raise OSError(error, os.strerror(error))
+            # the kernel numbers its answers itself, so ours cannot be picked out by the number we
+            # sent. Any yes will do: an answer goes to the whole group, and so do the events
+            if 0 in answers.values():
                 return
+            for error in answers.values():
+                raise OSError(error, os.strerror(error))
 
     def events(self, deadline: float, clock=time.monotonic):
         """Yield (event, pid, parent pid) until `clock()` reaches `deadline`. When the kernel has
