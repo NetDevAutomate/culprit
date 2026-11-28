@@ -1,9 +1,12 @@
 """Who is starting processes.
 
 A process that lives for 20 ms never shows in `top` or Activity Monitor, yet a few dozen of them a
-second can take whole cores, most of it in the kernel. The tracer lists the process table every few
-milliseconds, notes each new pid with its parent, and afterwards walks every new process up to the
-nearest ancestor that was already running when the trace began: the long-lived thing responsible.
+second can take whole cores, most of it in the kernel. The tracer notes each new pid with its
+parent, and afterwards walks every new process up to the nearest ancestor that was already running
+when the trace began: the long-lived thing responsible.
+
+Where the Linux kernel will send an event for every fork and exec, new processes are learnt from
+those. Everywhere else the process table is listed every few milliseconds.
 """
 
 from __future__ import annotations
@@ -13,11 +16,12 @@ import os
 import time
 from dataclasses import dataclass, field
 
-from . import label, procs
+from . import _netlink, label, procs
 
 UNREAD = "(gone before it could be read)"
 ORPHAN = "(parent exited before it could be read)"
 KERNEL = "(the kernel)"
+EVENTS, POLLING = "events", "polling"  # how new processes were found: told by the kernel, or by listing the table
 SERVICE_MANAGERS = {"launchd", "systemd", "init"}  # what pid 1 is when it starts scheduled jobs and adopts orphans
 
 
@@ -46,6 +50,8 @@ class Trace:
     by_program: dict[str, int]
     spawners: list[Spawner]
     commands: dict[str, int]
+    feed: str = POLLING
+    lost: int = 0  # how many times the kernel dropped events; processes that started then may be missing
 
     @property
     def per_second(self) -> float:
@@ -56,19 +62,58 @@ def read(pid: int) -> Proc:
     return Proc(pid=pid, ppid=procs.parent(pid), path=procs.path(pid), argv=procs.argv(pid))
 
 
+@dataclass
+class Watch:
+    """What a watch saw: the processes running at the start, every process seen (those included),
+    the time really watched, how new processes were found and how often the kernel dropped events."""
+
+    base: dict[int, Proc]
+    known: dict[int, Proc]
+    seconds: float
+    feed: str = POLLING
+    lost: int = 0
+
+
 def observe(seconds: float, list_pids=procs.pids, read_proc=read, clock=time.monotonic, sleep=time.sleep,
-            pause: float = 0.004) -> tuple[dict[int, Proc], dict[int, Proc], float]:
-    """Watch the process table for `seconds`.
+            pause: float = 0.004, open_feed=_netlink.Feed) -> tuple[dict[int, Proc], dict[int, Proc], float]:
+    """Watch for new processes for `seconds`.
 
     Returns the processes running at the start, every process seen (those included) and the time
-    really watched. A new process is read at once, then again on each pass while it lives: a fork
-    shows its parent's program until it execs its own.
+    really watched. `watch` returns the same, and says how it watched.
     """
+    watched = watch(seconds, list_pids, read_proc, clock, sleep, pause, open_feed)
+    return watched.base, watched.known, watched.seconds
+
+
+def watch(seconds: float, list_pids=procs.pids, read_proc=read, clock=time.monotonic, sleep=time.sleep,
+          pause: float = 0.004, open_feed=_netlink.Feed) -> Watch:
+    """Watch for new processes for `seconds`: by the kernel's events where `open_feed` can open
+    them, and by listing the process table where it cannot (macOS, a container, a kernel that
+    keeps them for root). Which of the two is not the user's concern, so the second is silent."""
+    try:
+        feed = open_feed()
+    except OSError:
+        feed = None
     known = {pid: read_proc(pid) for pid in list_pids()}
     base = dict(known)
-    alive: set[int] = set()
     start = clock()
-    while clock() - start < seconds:
+    lost = 0
+    if feed is not None:
+        try:
+            _listen(feed, base, known, start + seconds, list_pids, read_proc, clock)
+        finally:
+            feed.close()
+        lost = feed.lost
+    # the whole watch when there is no feed; what is left of it when the feed stopped early
+    _poll(known, start + seconds, list_pids, read_proc, clock, sleep, pause)
+    return Watch(base=base, known=known, seconds=clock() - start, feed=EVENTS if feed is not None else POLLING, lost=lost)
+
+
+def _poll(known: dict[int, Proc], until: float, list_pids, read_proc, clock, sleep, pause: float) -> None:
+    """List the process table every `pause` seconds. A new process is read at once, then again on
+    each pass while it lives: a fork shows its parent's program until it execs its own."""
+    alive: set[int] = set()
+    while clock() < until:
         current = list_pids()
         for pid in current - known.keys():
             known[pid] = read_proc(pid)
@@ -83,7 +128,40 @@ def observe(seconds: float, list_pids=procs.pids, read_proc=read, clock=time.mon
             if again.argv:
                 known[pid].argv = again.argv
         sleep(pause)
-    return base, known, clock() - start
+
+
+def _listen(feed, base: dict[int, Proc], known: dict[int, Proc], until: float, list_pids, read_proc, clock) -> None:
+    """Learn of new processes from the kernel's events. A process is read when it forks and again
+    when it execs. One that has gone by then is still counted, under the parent its fork named."""
+    became: dict[int, tuple] = {}  # the program a process in `base` has since exec'd, which is what its forks copy
+
+    def still_a_copy(proc: Proc) -> bool:
+        """Whether what was read of `proc` is only the program it was forked from. A parent that
+        is not known cannot be compared with, so the answer is yes: unknown, rather than a guess."""
+        parent = known.get(proc.ppid) if proc.ppid is not None else None
+        return parent is None or (proc.path, proc.argv) == became.get(parent.pid, (parent.path, parent.argv))
+
+    for event, pid, parent in feed.events(until, clock):
+        if event == _netlink.LOST:  # some starts went unheard: those still running are in the table
+            for missed in list_pids() - known.keys():
+                known[missed] = read_proc(missed)
+        elif event == _netlink.FORK and pid not in base:  # one in `base` forked before the table was listed
+            proc = read_proc(pid)
+            proc.ppid = parent  # the process itself names whoever adopted it, once its parent has exited
+            known[pid] = proc
+        elif event == _netlink.EXEC:
+            again = read_proc(pid)
+            if pid in base:
+                became[pid] = (again.path, again.argv)
+            elif pid not in known:  # its fork was dropped
+                known[pid] = again
+            elif again.path or still_a_copy(known[pid]):
+                # Read in time, or gone: and if gone, what was read at its fork was the program it
+                # left behind, so it has no name. Had it been read after the exec already (events
+                # are heard a moment late), that reading is its own and is kept.
+                known[pid].path, known[pid].argv = again.path, again.argv
+        elif event == _netlink.EXIT and pid in known and pid not in base and known[pid].ppid is None:
+            known[pid].ppid = parent  # its fork was dropped and it had gone when read: the exit names a parent too
 
 
 def attribute(base: dict[int, Proc], known: dict[int, Proc], seconds: float, home: str | None = None,
@@ -165,5 +243,7 @@ def attribute(base: dict[int, Proc], known: dict[int, Proc], seconds: float, hom
 def trace(seconds: float = 30.0) -> Trace:
     """Watch for `seconds` and say who started what."""
     procs.require_supported()
-    base, known, elapsed = observe(seconds)
-    return attribute(base, known, elapsed)
+    watched = watch(seconds)
+    traced = attribute(watched.base, watched.known, watched.seconds)
+    traced.feed, traced.lost = watched.feed, watched.lost
+    return traced
