@@ -43,6 +43,10 @@ def show_trace(traced: tracing.Trace) -> None:
     print("\nmost repeated command lines")
     for line, count in list(traced.commands.items())[:10]:
         print(f"  {count:5d}  {line}")
+    if traced.lost:
+        times = "once" if traced.lost == 1 else f"{traced.lost} times"
+        print(f"\nThe kernel dropped events {times}: processes that started and ended then are missing, "
+              f"so read every number as \"at least\".")
 
 
 def show_sample(row: dict) -> None:
@@ -78,7 +82,7 @@ def cmd_trace(args) -> int:
     if args.json:
         print(json.dumps({"seconds": traced.seconds, "started": traced.started, "per_second": round(traced.per_second, 2),
                           "by_program": traced.by_program, "spawners": [asdict(s) for s in traced.spawners],
-                          "commands": traced.commands}))
+                          "commands": traced.commands, "feed": traced.feed, "events_lost": traced.lost}))
     else:
         show_trace(traced)
     return 0
