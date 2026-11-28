@@ -52,6 +52,12 @@ def argv(pid: int) -> list[str] | None:
     return _backend.argv(pid)
 
 
+def group(pid: int) -> str | None:
+    """The systemd unit or container a process is in. Only Linux has them: None anywhere else."""
+    reader = getattr(_backend, "group", None)
+    return reader(pid) if reader else None
+
+
 def usage(pid: int) -> Usage | None:
     """CPU time, memory footprint and bytes written."""
     return _backend.usage(pid)

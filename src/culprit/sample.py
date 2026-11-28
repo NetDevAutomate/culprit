@@ -18,12 +18,16 @@ from . import trace as tracing
 KEEP_SAMPLES = 2000
 
 
-def family(path: str | None, parent_path: str | None = None) -> str:
+def family(path: str | None, parent_path: str | None = None, group: str | None = None) -> str:
     """The app or program a process belongs to, so an app's helpers count as the app.
 
     A program that is not in an app but was started by one is named with it (`node (Models.app)`):
-    a helper holding 20 GB should not read as an anonymous `node`.
+    a helper holding 20 GB should not read as an anonymous `node`. Linux has no apps, and there a
+    process in a systemd unit or a container is named by that (`group`), or every Python on the
+    machine is one `python3.12` and every container one `runc`.
     """
+    if group:
+        return group
     if not path:
         return "(unreadable)"
     if "/CoreSimulator/" in path:
@@ -41,7 +45,9 @@ def _usage(pids) -> dict[int, tuple[str, procs.Usage]]:
         used = procs.usage(pid)
         if used is not None:
             parent = procs.parent(pid)
-            out[pid] = (family(procs.path(pid), procs.path(parent) if parent else None), used)
+            group = procs.group(pid)
+            name = group or family(procs.path(pid), procs.path(parent) if parent else None)
+            out[pid] = (name, used)
     return out
 
 

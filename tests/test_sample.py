@@ -1,9 +1,11 @@
 import json
+import os
 import stat
+import sys
 
 import pytest
 
-from culprit import sample
+from culprit import procs, sample
 from culprit.procs import Usage
 
 
@@ -18,6 +20,23 @@ from culprit.procs import Usage
 ])
 def test_family_groups_a_process_with_the_app_it_belongs_to(path, parent, expected):
     assert sample.family(path, parent) == expected
+
+
+def test_on_linux_a_process_is_filed_under_its_unit_or_container_when_it_has_one():
+    # every Python on the machine is one `python3.12` until the unit it runs in tells them apart
+    assert sample.family("/usr/bin/python3.12", "/usr/lib/systemd/systemd", "paperless.service") == "paperless.service"
+    assert sample.family("/usr/bin/runc", None, "docker 649842f172ba") == "docker 649842f172ba"
+    assert sample.family("sshd", None, "ssh.service") == "ssh.service"  # another user's, named by the kernel
+    # with no group it is as it was
+    assert sample.family("/usr/bin/python3.12", "/usr/lib/systemd/systemd", None) == "python3.12"
+    assert sample.family(None, None, "ssh.service") == "ssh.service"
+
+
+def test_macos_has_no_groups_to_read():
+    # Arrange / Act: only the Linux reader has one; anywhere else every process is ungrouped
+    got = procs.group(os.getpid())
+    # Assert
+    assert got is None or sys.platform.startswith("linux")
 
 
 def test_by_family_sums_deltas_over_the_window_and_memory_as_it_stands():

@@ -1,6 +1,8 @@
 """What each platform's readers make of the kernel's own formats, on made-up input. These run anywhere."""
 import struct
 
+import pytest
+
 from culprit import _linux, _macos, label
 from culprit.readings import CpuTicks, Memory, Usage
 
@@ -152,3 +154,117 @@ def test_a_name_the_process_chose_for_itself_cannot_carry_a_secret_out():
     # a first word made to look like a path is not believed, with a space in it or without
     assert _linux.parse_name(["/opt/x --token private-value", "run"], "x") == "x"
     assert _linux.parse_name(["/x/PLANTEDSECRETabc123xyz", "run"], "worker") == "worker"
+
+
+HEX = "649842f172bad75b0229245294ab05d72191ae7069588a1419dd08c259f71e80"  # a container's id, 64 hex digits
+POD = "pod3f1c8a52_7b1e_4c2a_9d0e_5a6b7c8d9e0f"
+
+
+def test_a_cgroup_file_gives_the_path_the_process_is_filed_under():
+    # cgroup v2 has one line
+    assert _linux.parse_cgroup(b"0::/system.slice/ssh.service\n") == "/system.slice/ssh.service"
+    assert _linux.parse_cgroup(b"0::/init.scope\n") == "/init.scope"
+    assert _linux.parse_cgroup(b"0::/\n") == "/"
+    # a path may hold a colon: only the first two end a field
+    assert _linux.parse_cgroup(b"0::/user.slice/dbus-:1.2-org.x.service\n") == "/user.slice/dbus-:1.2-org.x.service"
+
+
+def test_a_cgroup_v1_file_is_read_from_the_line_systemd_keeps():
+    # Arrange: one line for each controller, systemd's own tree, and on a hybrid machine the v2 line too
+    v1 = (b"12:memory:/user.slice/user-1000.slice\n11:cpu,cpuacct:/user.slice\n"
+          b"1:name=systemd:/user.slice/user-1000.slice/session-3.scope\n")
+    hybrid = b"5:pids:/system.slice/cron.service\n1:name=systemd:/system.slice/cron.service\n0::/system.slice/cron.service\n"
+    # Act / Assert
+    assert _linux.parse_cgroup(v1) == "/user.slice/user-1000.slice/session-3.scope"
+    assert _linux.parse_cgroup(hybrid) == "/system.slice/cron.service"
+    # with systemd's line gone, the v2 line is the one
+    assert _linux.parse_cgroup(b"5:pids:/a\n0::/system.slice/cron.service\n") == "/system.slice/cron.service"
+    # a machine with no systemd still files a container under each controller
+    assert _linux.parse_cgroup(f"3:memory:/docker/{HEX}\n2:cpu:/docker/{HEX}\n".encode()) == f"/docker/{HEX}"
+
+
+def test_a_cgroup_file_that_is_empty_or_not_one_is_unreadable():
+    assert _linux.parse_cgroup(b"") is None
+    assert _linux.parse_cgroup(b"not a cgroup file\n") is None
+    assert _linux.parse_cgroup(b"0::relative/path\n") is None
+
+
+@pytest.mark.parametrize("path, expected", [
+    # a service, the system's or a user's, by its unit name
+    ("/system.slice/ssh.service", "ssh.service"),
+    ("/system.slice/system-getty.slice/getty@tty1.service", "getty@tty1.service"),
+    ("/system.slice/system-postgresql.slice/postgresql@16-main.service", "postgresql@16-main.service"),
+    ("/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service",
+     "org.gnome.Shell@wayland.service"),
+    ("/system.slice/docker.service", "docker.service"),  # the daemon, not a container
+    # a desktop app, by the app's name: app[-launcher]-name-id.scope, or @id.service
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal-4f2a91c3.scope", "org.gnome.Terminal"),
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-firefox-12345.scope", "firefox"),
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.mozilla.firefox-3381.scope",
+     "org.mozilla.firefox"),
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.kde.konsole@0d3c4b5a6f7e.service", "org.kde.konsole"),
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Evolution\\x2dalarm\\x2dnotify@autostart.service",
+     "org.gnome.Evolution-alarm-notify"),
+    # a container, by what runs it and the first twelve digits of its id
+    (f"/system.slice/docker-{HEX}.scope", "docker 649842f172ba"),
+    (f"/docker/{HEX}", "docker 649842f172ba"),
+    (f"/system.slice/docker-{HEX}.scope/system.slice/nginx.service", "docker 649842f172ba"),  # what is inside is the container's
+    (f"/machine.slice/libpod-{HEX}.scope/container", "podman 649842f172ba"),
+    (f"/user.slice/user-1000.slice/user@1000.service/user.slice/libpod-{HEX}.scope", "podman 649842f172ba"),
+    (f"/machine.slice/libpod-conmon-{HEX}.scope", "podman 649842f172ba"),
+    (f"/system.slice/crio-{HEX}.scope", "crio 649842f172ba"),
+    (f"/system.slice/cri-containerd-{HEX}.scope", "containerd 649842f172ba"),
+    (f"/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-{POD}.slice/cri-containerd-{HEX}.scope",
+     "containerd 649842f172ba"),
+    (f"/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-{POD}.slice/crio-{HEX}.scope", "crio 649842f172ba"),
+    (f"/kubepods/burstable/{POD.replace('_', '-')}/{HEX}", "container 649842f172ba"),
+    (f"/system.slice/containerd.service/kubepods-burstable-{POD}.slice:cri-containerd:{HEX}", "containerd 649842f172ba"),
+    # a name with a made-up part keeps its shape, so one sample's row is the next sample's row
+    ("/user.slice/user-1000.slice/user@1000.service/app.slice/hc-hold-51675f08.service", "hc-hold-*.service"),
+    ("/system.slice/backup-3f1c8a52-7b1e-4c2a-9d0e-5a6b7c8d9e0f.service", "backup-*.service"),
+    ("/system.slice/snap.lxd.daemon.service", "snap.lxd.daemon.service"),
+    ("/system.slice/php8.2-fpm.service", "php8.2-fpm.service"),  # a version is not a made-up part
+])
+def test_a_cgroup_path_names_the_unit_or_the_container(path, expected):
+    assert _linux.parse_group(path) == expected
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/init.scope", "/user.slice", "/system.slice",
+    "/user.slice/user-1000.slice/session-3.scope",                               # a login: every program in it is its own
+    "/user.slice/user-1000.slice/user@1000.service",                             # the user's systemd, not a unit of it
+    "/user.slice/user-1000.slice/user@1000.service/init.scope",
+    "/user.slice/user-1000.slice/user@1000.service/app.slice",
+    "/user.slice/user-1000.slice/user@1000.service/session.slice",
+    "/user.slice/user-1000.slice/user@1000.service/background.slice",
+    # a name systemd-run made up says nothing: the program does
+    "/system.slice/run-u1234.service",
+    "/system.slice/run-r6a2f3b9c0d1e4f5a8b7c6d5e4f3a2b1c.service",
+    "/user.slice/user-1000.slice/user@1000.service/app.slice/run-u87.service",
+    "/user.slice/user-1000.slice/user@1000.service/app.slice/run-p4242-i4243.scope",
+    "/user.slice/user-1000.slice/session-3.scope/run-4242.scope",
+    # a terminal's tab: each program in it is its own
+    "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-3f1c8a52-7b1e-4c2a-9d0e-5a6b7c8d9e0f.scope",
+    "", "relative/ssh.service", None,
+])
+def test_a_cgroup_path_that_names_nothing_gives_no_group(path):
+    assert _linux.parse_group(path) is None
+
+
+@pytest.mark.parametrize("unit", [
+    "worker-token=PLANTEDsecret1.service",
+    "PLANTEDSECRETabc123xyzPLANTED.service",
+    "nightly.PLANTEDSECRETabc123xyzPLANTED.service",
+    "nightly@PLANTEDSECRETabc123xyzPLANTED.service",
+    "app-org.x.PLANTEDSECRETabc123xyzPLANTED-77.scope",
+    "app-PLANTEDSECRETabc123xyzPLANTED@1.service",
+    "x" * 300 + "PLANTED.service",
+])
+def test_a_unit_name_cannot_carry_a_secret_out(unit):
+    # Arrange: whoever starts a unit chooses its name
+    path = f"/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}"
+    # Act
+    name = _linux.parse_group(path)
+    # Assert
+    assert name and "PLANTED" not in name and len(name) <= _linux.GROUP_WIDTH
+    assert label.HIDDEN in name or len(unit) > 200

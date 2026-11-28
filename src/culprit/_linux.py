@@ -5,12 +5,16 @@ and memory. What it keeps for the owner is the link to the program a process run
 it has written. So another user's process is named by the short name the kernel keeps for it, and
 is charged no disk writes.
 
+Linux has no app bundles to group processes by. What it has instead is the control group each
+process is filed under, which names the systemd unit or the container it belongs to.
+
 Every process reader returns None for a process it cannot read (gone, or a kernel thread).
 """
 
 from __future__ import annotations
 
 import os
+import re
 
 from . import label
 from .readings import CpuTicks, Memory, Usage
@@ -110,6 +114,102 @@ def parse_cmdline(raw: bytes) -> list[str] | None:
 def argv(pid: int) -> list[str] | None:
     """A process's command line. Its environment is in another file, which is never opened."""
     return parse_cmdline(_read(f"/proc/{pid}/cmdline") or b"")
+
+
+def parse_cgroup(raw: bytes) -> str | None:
+    """/proc/<pid>/cgroup: the control group a process is filed under, as a path from the root.
+
+    cgroup v2 has one line, `0::/path`. v1 has a line for each controller, `5:pids:/path`, and
+    they need not agree, so the tree systemd keeps for itself is the one read; then the v2 line,
+    which a machine using both has as well; then, where there is no systemd, the first controller
+    that files the process anywhere but the root."""
+    systemd = unified = filed = root = None
+    for line in raw.decode("utf-8", "replace").splitlines():
+        number, _, rest = line.partition(":")
+        controllers, colon, where = rest.partition(":")  # the path may hold colons of its own
+        if not number.isdigit() or not colon or not where.startswith("/"):
+            continue
+        if "name=systemd" in controllers.split(","):
+            systemd = systemd or where
+        elif number == "0" and not controllers:
+            unified = unified or where
+        elif where != "/":
+            filed = filed or where
+        root = root or where
+    return systemd or unified or filed or root
+
+
+GROUP_WIDTH = 64
+_CONTAINER_SCOPE = re.compile(r"(docker|cri-containerd|crio|libpod-conmon|libpod)-([0-9a-f]{12,64})\.scope")
+_CONTAINER_UNDER_SERVICE = re.compile(r".*:(docker|cri-containerd|crio):([0-9a-f]{64})")  # containerd with systemd's driver off
+_RUNS = {"docker": "docker", "cri-containerd": "containerd", "crio": "crio", "libpod": "podman", "libpod-conmon": "podman"}
+_MADE_UP_UNIT = re.compile(r"run-(u\d+|r[0-9a-f]+|p\d+-i\d+|\d+)")  # what systemd-run calls a unit nobody named
+# A part of a name that was drawn, not chosen: an id like 3f1c8a52-7b1e-..., or eight or more hex digits.
+_MADE_UP_PART = re.compile(r"(?<![0-9A-Za-z])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-f]*\d)[0-9a-f]{8,})(?![0-9A-Za-z])")
+
+
+def _container(part: str, parent: str) -> str | None:
+    """`docker 649842f172ba` when a step of the path is a container: who runs it, and the short
+    form of its id that `docker ps` shows."""
+    named = _CONTAINER_SCOPE.fullmatch(part) or _CONTAINER_UNDER_SERVICE.fullmatch(part)
+    if named:
+        return f"{_RUNS[named.group(1)]} {named.group(2)[:12]}"
+    if re.fullmatch(r"[0-9a-f]{64}", part):  # no systemd names it: /docker/<id>, /kubepods/burstable/pod<uid>/<id>
+        return f"{'docker' if parent == 'docker' else 'container'} {part[:12]}"
+    return None
+
+
+def _safe(name: str) -> str:
+    """A name someone else chose, with anything secret-shaped in it hidden. Redaction looks at
+    whole words, and a unit name is one word with dots in it, so each part is looked at too."""
+    name = label.redact([name])[0]
+    return "".join(label.redact([piece])[0] for piece in re.split(r"([.@:\\])", name))
+
+
+def _unit(part: str) -> str | None:
+    """What one step of the path names, or None when it names nothing worth grouping by."""
+    stem, dot, kind = part.rpartition(".")
+    if kind not in ("service", "scope") or not stem or not part.isascii() or not part.isprintable() or " " in part:
+        return None
+    if _MADE_UP_UNIT.fullmatch(stem) or re.fullmatch(r"user@\d+", stem):
+        return None
+    if stem.startswith("app-"):
+        # A desktop app: app[-launcher]-name-id.scope, or app[-launcher]-name[@id].service. A dash
+        # in the app's own name is written \x2d, so the dashes left are the ones between the parts.
+        parts = stem[4:].partition("@")[0].split("-")
+        parts = parts[:-1] if kind == "scope" and len(parts) > 1 else parts
+        app = parts[-1].replace("\\x2d", "-")
+        return _safe(app)[:GROUP_WIDTH] or None
+    if kind == "scope":
+        return None  # a login session or a terminal's tab: each program in it is its own
+    return (_safe(_MADE_UP_PART.sub("*", stem)) + dot + kind)[:GROUP_WIDTH]
+
+
+def parse_group(where: str | None) -> str | None:
+    """The systemd unit or the container a cgroup path puts a process in, or None when the path
+    says nothing useful: the root, a login session, a user's own systemd, the slices everything
+    else is sorted into.
+
+    A container is looked for from the root down, since everything inside one is the container's.
+    A unit is looked for from the leaf up, since the nearest one is the one that was started.
+    Whoever starts a unit names it, so the name is redacted. A part of it that was drawn at
+    random becomes `*`, or the same job would be a new row in every sample: `hc-hold-51675f08`
+    is `hc-hold-*`, which is also what `systemctl status 'hc-hold-*'` takes. A unit that
+    `systemd-run` named has no name but the made-up part, so it gives no group and its programs
+    are named as themselves."""
+    if not where or not where.startswith("/"):
+        return None
+    parts = [part for part in where.split("/") if part]
+    for index, part in enumerate(parts):
+        container = _container(part, parts[index - 1] if index else "")
+        if container:
+            return container
+    return next((name for name in map(_unit, reversed(parts)) if name), None)
+
+
+def group(pid: int) -> str | None:
+    """The systemd unit or container a process belongs to, if it is in one."""
+    return parse_group(parse_cgroup(_read(f"/proc/{pid}/cgroup") or b""))
 
 
 def parse_footprint(raw: bytes) -> int | None:

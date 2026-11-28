@@ -99,6 +99,22 @@ def test_another_users_process_is_named_and_measured_without_its_program_link():
     assert procs.usage(1).footprint_bytes > 0
 
 
+@linux
+def test_this_process_is_in_the_group_its_cgroup_file_names():
+    # Arrange: the kernel's own word on where this process is filed
+    with open("/proc/self/cgroup", encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    # Act
+    group = procs.group(os.getpid())
+    # Assert: a name, or none; and in a container that can see its own id, the name `docker ps` gives it
+    assert group is None or (0 < len(group) <= 64 and "/" not in group)
+    container = re.fullmatch(r"0::/docker/([0-9a-f]{64})", lines[0]) if len(lines) == 1 else None
+    if container:
+        assert group == f"docker {container.group(1)[:12]}"
+    if lines == ["0::/"]:
+        assert group is None
+
+
 @macos
 def test_memory_matches_vm_stat():
     # Arrange: what Apple's own tool says
