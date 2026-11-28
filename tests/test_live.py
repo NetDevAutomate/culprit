@@ -13,6 +13,9 @@ from culprit import cli, procs, system
 pytestmark = pytest.mark.skipif(procs.OS_NAME is None, reason="culprit reads macOS and Linux")
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="a check against macOS's own tools")
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a check against /proc")
+# a /proc mounted with hidepid shows a user nothing but their own processes
+others = pytest.mark.skipif(procs.OS_NAME is not None and 1 not in procs.pids(),
+                            reason="other users' processes are hidden on this machine")
 
 
 def test_this_process_reads_as_itself():
@@ -47,12 +50,14 @@ def test_a_child_reads_as_what_was_started_and_as_nothing_once_it_has_gone():
     assert procs.path(child.pid) is None and procs.argv(child.pid) is None and procs.usage(child.pid) is None
 
 
+@others
 def test_a_root_owned_process_still_has_a_parent():
     # the first process is root's; its parent is the kernel (0)
     assert procs.parent(1) == 0
 
 
 @linux
+@others
 def test_another_users_process_is_named_and_measured_without_its_program_link():
     # the first process is root's: the link to its program is closed to us, the rest is not
     assert procs.path(1) and procs.argv(1)
