@@ -12,7 +12,8 @@ import os
 import time
 from pathlib import Path
 
-from . import label, procs, system, trace as tracing
+from . import label, procs, system
+from . import trace as tracing
 
 KEEP_SAMPLES = 2000
 

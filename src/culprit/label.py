@@ -11,8 +11,8 @@ import re
 
 INTERPRETERS = {"python", "python3", "node", "bun", "deno", "ruby", "perl", "php", "bash", "sh", "zsh", "fish",
                 "uv", "npx", "env", "java", "osascript"}
-_SECRET_FLAG = re.compile(r"^--?[\w-]*(token|secret|password|passwd|api[-_]?key|apikey|auth|credential|bearer)[\w-]*$", re.I)
-_SECRET_PAIR = re.compile(r"^([\w.-]*(?:token|secret|password|passwd|api[-_]?key|apikey|auth|credential)[\w.-]*)=(.+)$", re.I)
+_SECRET_FLAG = re.compile(r"^--?[\w-]*(token|secret|password|passwd|api[-_]?key|apikey|auth|credential|bearer)[\w-]*$", re.IGNORECASE)
+_SECRET_PAIR = re.compile(r"^([\w.-]*(?:token|secret|password|passwd|api[-_]?key|apikey|auth|credential)[\w.-]*)=(.+)$", re.IGNORECASE)
 _TOKEN = re.compile(r"(?<![\w/.-])(?=[A-Za-z0-9_\-+/=]*\d)(?=[A-Za-z0-9_\-+/=]*[A-Za-z])[A-Za-z0-9_\-+/=]{24,}(?![\w/.-])")
 _URL_SECRET = re.compile(r"(://[^/\s:@]+:)[^@\s]+@")
 _ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")

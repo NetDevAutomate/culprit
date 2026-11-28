@@ -16,7 +16,8 @@ import sys
 import time
 from dataclasses import asdict
 
-from . import __version__, actions, diagnose, procs, sample, trace as tracing
+from . import __version__, actions, diagnose, procs, sample
+from . import trace as tracing
 
 
 def _seconds(text: str) -> float:
