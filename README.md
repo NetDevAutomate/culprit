@@ -154,7 +154,9 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
 Command lines can hold tokens and passwords. Before anything is printed or saved, culprit replaces
 the value after a flag named like a secret (`--token`, `--api-key`), the value of a pair named like
 one (`API_KEY=…`), passwords inside URLs, and any long run of mixed letters and digits. A
-process's environment is never read. The history file
+process's environment is never printed or saved: Linux keeps it in a file culprit does not open, and
+macOS hands it over in the same buffer as the command line, of which culprit keeps the command line
+alone. The history file
 (`~/.local/state/culprit/history.jsonl`) is readable by you alone and capped at 2,000 samples.
 Nothing leaves the machine.
 

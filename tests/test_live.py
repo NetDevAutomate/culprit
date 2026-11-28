@@ -50,6 +50,26 @@ def test_a_child_reads_as_what_was_started_and_as_nothing_once_it_has_gone():
     assert procs.path(child.pid) is None and procs.argv(child.pid) is None and procs.usage(child.pid) is None
 
 
+def test_a_child_with_a_large_environment_reads_as_its_command_line_and_never_as_its_environment():
+    # Arrange: on macOS the kernel keeps arguments and environment in one area; 30 KB of
+    # environment makes that area larger than the buffer it is first read into
+    code = "import time; time.sleep(30)"
+    env = dict(os.environ, CULPRIT_CANARY="canary", **{f"CULPRIT_PAD_{n}": "x" * 1000 for n in range(30)})
+    child = subprocess.Popen([sys.executable, "-c", code], env=env)
+    try:
+        # Act
+        deadline = time.monotonic() + 2
+        while (procs.argv(child.pid) or [])[1:] != ["-c", code] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        words = procs.argv(child.pid)
+        # Assert
+        assert words[1:] == ["-c", code]
+        assert not any("CULPRIT_" in word for word in words)
+    finally:
+        child.kill()
+        child.wait()
+
+
 @others
 def test_a_root_owned_process_still_has_a_parent():
     # the first process is root's; its parent is the kernel (0)

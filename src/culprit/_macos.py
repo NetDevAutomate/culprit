@@ -10,6 +10,7 @@ import ctypes.util
 import os
 import struct
 import sys
+from collections.abc import Callable, Iterable
 
 from .readings import CpuTicks, Memory, Usage
 
@@ -60,14 +61,48 @@ def path(pid: int) -> str | None:
     return buffer.value.decode("utf-8", "replace")
 
 
+_PROCARGS_FIRST, _PROCARGS_FALLBACK_MAX = 16384, 1 << 20
+_argmax: int | None = None
+
+
 def argv(pid: int) -> list[str] | None:
-    """A process's command line. Its environment, which follows in the same kernel buffer, is never read."""
+    """A process's command line.
+
+    Its environment follows in the same kernel buffer and is never returned. The buffer must hold the whole
+    area: one that is too small is filled from part-way in, and the environment then reads as the arguments.
+    """
+    raw = read_whole(lambda length: _procargs(pid, length), (_PROCARGS_FIRST, _procargs_max()))
+    return None if raw is None else parse_procargs(raw)
+
+
+def read_whole(read: Callable[[int], bytes | None], lengths: Iterable[int]) -> bytes | None:
+    """The first reading that leaves room in its buffer. One that fills it may be cut, so it is never used."""
+    for length in lengths:
+        raw = read(length)
+        if raw is None:
+            return None
+        if len(raw) < length:
+            return raw
+    return None
+
+
+def _procargs(pid: int, length: int) -> bytes | None:
     mib = (ctypes.c_int * 3)(_CTL_KERN, _KERN_PROCARGS2, pid)
-    size = ctypes.c_size_t(16384)
-    buffer = ctypes.create_string_buffer(size.value)
-    if _libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0 or size.value < 8:
+    size = ctypes.c_size_t(length)
+    buffer = ctypes.create_string_buffer(length)
+    if _libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
         return None
-    return parse_procargs(buffer.raw[: size.value])
+    return buffer.raw[: size.value]
+
+
+def _procargs_max() -> int:
+    """The most the kernel keeps for one process's arguments and environment. It refuses a larger buffer."""
+    global _argmax
+    if _argmax is None:
+        raw = _sysctl("kern.argmax", 4)
+        limit = struct.unpack("i", raw)[0] if raw and len(raw) == 4 else 0
+        _argmax = limit if limit > 0 else _PROCARGS_FALLBACK_MAX
+    return _argmax
 
 
 def parse_procargs(raw: bytes) -> list[str] | None:

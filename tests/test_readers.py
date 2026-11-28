@@ -15,6 +15,31 @@ def test_procargs_and_rusage_parsers_read_their_layouts():
     assert _macos.parse_rusage(b"\0" * 16 + struct.pack("18Q", *counters)) == Usage(3.0, 4096, 512)
 
 
+def test_a_reading_that_fills_its_buffer_is_asked_for_again_with_room():
+    # Arrange: a 20-byte record, and a kernel that hands back as much of it as fits
+    record = struct.pack("i", 1) + b"/bin/echo\0\0\0echo\0"
+    asked = []
+
+    def read(length):
+        asked.append(length)
+        return record[:length]
+
+    # Act / Assert: 8 bytes came back full, so they may be a piece; 64 left room, so that is all of it
+    assert _macos.read_whole(read, (8, 64)) == record
+    assert asked == [8, 64]
+
+
+def test_a_reading_that_still_fills_the_largest_buffer_is_unknown_not_a_guess():
+    # a full buffer cannot be told from a cut one, and a cut one starts part-way into the environment
+    assert _macos.read_whole(lambda length: b"x" * length, (8, 64)) is None
+
+
+def test_a_reading_the_kernel_refuses_is_not_asked_for_again():
+    asked = []
+    assert _macos.read_whole(lambda length: asked.append(length), (8, 64)) is None
+    assert asked == [8]
+
+
 def test_stat_is_read_past_a_name_holding_spaces_and_brackets():
     # Arrange: the name is whatever the program set, so only the last bracket ends it
     raw = b"4242 (tmux: server (1)) S 77 4242 4242 0 -1 4194304 500 0 0 0 250 50 0 0 20 0 1 0 12345 1 2\n"

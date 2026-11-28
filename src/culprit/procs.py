@@ -48,7 +48,7 @@ def path(pid: int) -> str | None:
 
 
 def argv(pid: int) -> list[str] | None:
-    """A process's command line. Its environment is never read."""
+    """A process's command line, never its environment. None when it cannot be read whole."""
     return _backend.argv(pid)
 
 
