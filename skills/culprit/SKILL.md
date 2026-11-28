@@ -78,8 +78,11 @@ list, stop and ask.
 - **On macOS `by_program` covers only processes the user can read.** A busy system daemon
   (Spotlight, the window server) will not be in it; the spawn trace still sees everything.
 - **On Linux `by_program` covers every process for CPU and memory**, and only the user's own for
-  disk writes. The spawn trace misses more of the very shortest processes there (a `true`, a
-  `git --version`), so a spawner's rate is a floor, not a count.
+  disk writes. Check `feed` in `culprit trace --json`. With `polling` (a container, or an older
+  kernel without root) the spawn trace misses most of the very shortest processes (a `true`, a
+  `git --version`), so a spawner's rate is a floor, not a count. With `events` every start is
+  counted, unless `events_lost` is above 0; the shortest ones show as "gone before it could be
+  read" under the right spawner.
 - **Memory footprint includes compressed and swapped pages**, so a program holding 20 GB it has
   not touched for an hour still shows as 20 GB. That is the number that matters for swap.
 - **A burst is not a habit.** One sample over the limit is "watch"; three running is "worse".

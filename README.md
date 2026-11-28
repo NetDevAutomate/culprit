@@ -118,6 +118,14 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
   parent and program, then again while it lives, because a fork looks like its parent until it
   execs. After the trace, each new process is walked up its parents to the first one that existed
   when the trace began.
+- **Process events on Linux.** Where the kernel will send them, culprit does not list `/proc` at
+  all: it subscribes to the process connector (netlink) and is told of every fork and exec as it
+  happens. A process is read when it forks and again when it execs; one that has already gone is
+  still counted, under the parent the fork named, with no name rather than a guessed one. The
+  kernel sends events to a process in the machine's own pid and user namespaces: to any user from
+  Linux 6.6, to root before that. In a container, or on a kernel built without the connector,
+  culprit lists `/proc` as before and says nothing about it. `culprit trace --json` has `feed`
+  (`events` or `polling`) and `events_lost`.
 - **Other users' processes.** On macOS `ps` itself is setuid root, so `libproc` will not give its
   parent to an ordinary user. The kernel's process record (`sysctl kern.proc.pid`) does. Linux
   gives any user every process's parent and command line but keeps the link to its program for
@@ -139,7 +147,12 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
 - A process that starts and exits between two looks (a few milliseconds) is missed. One whose
   parent has already exited is listed as "parent exited before it could be read", never guessed.
   Linux starts a process in well under a millisecond, so more slip through there: a `true` or a
-  `git --version` is usually missed, a `ps` or a Python script is not.
+  `git --version` is usually missed, a `ps` or a Python script is not. That is so wherever the
+  process table is listed: macOS, and Linux without process events (see above).
+- With process events no start is missed, but a process that has gone before it could be read is
+  counted as "gone before it could be read": who started it is known, what it was is not. If
+  culprit cannot keep up and the kernel drops events, the trace says so, and its numbers are then
+  floors. A process id used twice within one trace is counted once.
 - On macOS, CPU, memory and disk writes by program cover the processes your user may read. System
   daemons (WindowServer, Spotlight, the kernel) are missing from those three lists unless you run
   culprit with `sudo`. The spawn trace covers every process either way.
