@@ -6,13 +6,28 @@ from culprit.readings import CpuTicks, Memory, Usage
 
 
 def test_procargs_and_rusage_parsers_read_their_layouts():
-    # Arrange: argc 2, the path, padding, two arguments, then the environment
-    raw = struct.pack("i", 2) + b"/bin/echo\0\0\0echo\0hello\0SECRET=1\0"
+    # Arrange: argc 2, the path padded to 8 bytes as macOS does, two arguments, then the environment
+    raw = struct.pack("i", 2) + b"/bin/echo" + b"\0" * 7 + b"echo\0hello\0SECRET=1\0"
     counters = [0] * 18
     counters[0], counters[1], counters[7], counters[17] = 2_000_000_000, 1_000_000_000, 4096, 512
     # Act / Assert: the environment is never returned
     assert _macos.parse_procargs(raw) == ["echo", "hello"]
     assert _macos.parse_rusage(b"\0" * 16 + struct.pack("18Q", *counters)) == Usage(3.0, 4096, 512)
+
+
+def test_an_empty_first_argument_is_an_argument_and_not_padding():
+    # Arrange: what macOS 27 returned for `sleep` started as ["", "30"] with SECRET_ENV set
+    raw = b"\x02\x00\x00\x00/bin/sleep" + b"\0" * 7 + b"30\0SECRET_ENV=hunter2\0"
+    # Act / Assert: the empty argument is counted, so the environment is not reached
+    assert _macos.parse_procargs(raw) == ["", "30"]
+    assert _macos.parse_procargs(struct.pack("i", 1) + b"/bin/sleep" + b"\0" * 7 + b"SECRET_ENV=hunter2\0") == [""]
+
+
+def test_padding_that_is_not_the_known_layout_reads_as_unknown():
+    # Arrange: fewer NULs after the path than an 8-byte boundary needs
+    raw = struct.pack("i", 2) + b"/bin/echo\0\0\0echo\0hello\0SECRET=1\0"
+    # Act / Assert
+    assert _macos.parse_procargs(raw) is None
 
 
 def test_a_reading_that_fills_its_buffer_is_asked_for_again_with_room():

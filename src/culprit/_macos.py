@@ -62,6 +62,7 @@ def path(pid: int) -> str | None:
 
 
 _PROCARGS_FIRST, _PROCARGS_FALLBACK_MAX = 16384, 1 << 20
+_PATH_ALIGN = 8
 _argmax: int | None = None
 
 
@@ -106,7 +107,11 @@ def _procargs_max() -> int:
 
 
 def parse_procargs(raw: bytes) -> list[str] | None:
-    """KERN_PROCARGS2: an argument count, the program's path, padding, then that many arguments."""
+    """KERN_PROCARGS2: an argument count, the program's path, padding, then that many arguments.
+
+    The path is padded with NULs to the next 8 bytes. NULs beyond that are arguments that are empty; taking
+    them for padding would count the environment in their place.
+    """
     if len(raw) < 8:
         return None
     count = struct.unpack_from("i", raw)[0]
@@ -114,7 +119,12 @@ def parse_procargs(raw: bytes) -> list[str] | None:
     end = rest.find(b"\0")
     if end < 0 or count < 0:
         return None
-    words = rest[end:].lstrip(b"\0").split(b"\0")
+    after = rest[end:]
+    nuls = len(after) - len(after.lstrip(b"\0"))
+    empty = nuls - (_PATH_ALIGN - end % _PATH_ALIGN)
+    if empty < 0:
+        return None
+    words = [b""] * empty + after[nuls:].split(b"\0")
     return [word.decode("utf-8", "replace") for word in words[:count]]
 
 

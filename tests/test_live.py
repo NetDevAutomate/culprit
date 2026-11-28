@@ -70,6 +70,21 @@ def test_a_child_with_a_large_environment_reads_as_its_command_line_and_never_as
         child.wait()
 
 
+def test_a_child_started_with_an_empty_first_argument_reads_as_that_and_never_as_its_environment():
+    # Arrange: on macOS an empty argument is one NUL, next to the NULs that pad the path before it
+    child = subprocess.Popen(["", "30"], executable="/bin/sleep", env={"CULPRIT_CANARY": "canary"})
+    try:
+        # Act
+        deadline = time.monotonic() + 2
+        while procs.argv(child.pid) != ["", "30"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # Assert
+        assert procs.argv(child.pid) == ["", "30"]
+    finally:
+        child.kill()
+        child.wait()
+
+
 @others
 def test_a_root_owned_process_still_has_a_parent():
     # the first process is root's; its parent is the kernel (0)
