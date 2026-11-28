@@ -30,7 +30,12 @@ def test_a_child_reads_as_what_was_started_and_as_nothing_once_it_has_gone():
     code = "import time; time.sleep(30)"
     child = subprocess.Popen([sys.executable, "-c", code])
     try:
-        # Act / Assert: its parent, its program and its command line
+        # Act: on Linux a process exists a moment before the kernel has filled in its command
+        # line, and until then it reads as unknown, so wait for it rather than read it once
+        deadline = time.monotonic() + 2
+        while (procs.argv(child.pid) or [])[1:] != ["-c", code] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # Assert: its parent, its program and its command line
         assert child.pid in procs.pids()
         assert procs.parent(child.pid) == os.getpid()
         assert os.path.basename(procs.path(child.pid)).lower().startswith("python")
