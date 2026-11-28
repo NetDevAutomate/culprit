@@ -268,3 +268,40 @@ def test_a_unit_name_cannot_carry_a_secret_out(unit):
     # Assert
     assert name and "PLANTED" not in name and len(name) <= _linux.GROUP_WIDTH
     assert label.HIDDEN in name or len(unit) > 200
+
+
+@pytest.mark.parametrize("exe, words, expected", [
+    ("/bin/busybox", ["sleep", "300"], "busybox sleep"),
+    ("/bin/busybox", ["/usr/bin/wget", "-q", "http://x"], "busybox wget"),
+    ("/bin/busybox", ["-ash"], "busybox ash"),              # a login shell is marked with a dash
+    ("/bin/busybox", ["["], "busybox ["),
+    ("/usr/bin/toybox", ["ls", "-l"], "toybox ls"),
+    ("/bin/busybox", ["busybox", "sh"], None),               # run by its own name: `busybox` says it already
+    ("/bin/busybox", None, None),
+    ("/bin/busybox", [""], None),
+])
+def test_a_busybox_applet_is_named_with_the_applet(exe, words, expected):
+    assert _linux.parse_applet(exe, words) == expected
+
+
+@pytest.mark.parametrize("words", [
+    ["token=abc123"],
+    ["PLANTEDSECRETabc123xyzPLANTED"],
+    ["/x/PLANTEDSECRETabc123xyzPLANTED"],
+    ["/opt/x --token private-value", "run"],
+    ["sleep PLANTED"],
+    ["Sleep"],
+    ["averyveryverylongappletname"],
+    ["sléep"],
+    ["sleep\n"],
+])
+def test_a_first_word_that_is_not_a_plain_applet_name_is_not_believed(words):
+    # the first word is whatever the process says it is: only a short plain word passes
+    assert _linux.parse_applet("/bin/busybox", words) is None
+
+
+def test_a_program_that_is_not_busybox_is_never_named_by_its_first_word():
+    assert _linux.parse_applet("/usr/bin/python3.12", ["sleep", "300"]) is None
+    assert _linux.parse_applet("/opt/busybox-tools/run", ["sleep"]) is None
+    assert _linux.parse_applet("/bin/busybox.static", ["sleep"]) is None
+    assert _linux.parse_applet(None, ["sleep"]) is None

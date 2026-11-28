@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -113,6 +114,24 @@ def test_this_process_is_in_the_group_its_cgroup_file_names():
         assert group == f"docker {container.group(1)[:12]}"
     if lines == ["0::/"]:
         assert group is None
+
+
+@linux
+def test_a_busybox_command_is_named_with_the_command_and_any_other_program_is_not():
+    # Arrange: on Alpine `sleep` is a link to busybox; anywhere else it is a program of its own
+    sleep = os.path.realpath(shutil.which("sleep"))
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        deadline = time.monotonic() + 2
+        while procs.argv(child.pid) != ["sleep", "30"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # Act
+        name = procs.path(child.pid)
+    finally:
+        child.kill()
+        child.wait()
+    # Assert
+    assert name == ("busybox sleep" if os.path.basename(sleep) == "busybox" else sleep)
 
 
 @macos

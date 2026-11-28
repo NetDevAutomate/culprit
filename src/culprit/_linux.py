@@ -78,7 +78,8 @@ def path(pid: int) -> str | None:
     """The program a process is running. Only its owner may follow the link to it, so another
     user's process is named by the short name the kernel keeps for it."""
     try:
-        return os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+        exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+        return parse_applet(exe, argv(pid) if os.path.basename(exe) in MULTI_CALL else None) or exe
     except PermissionError:
         pass  # someone else's, or one that has closed itself to readers
     except OSError:
@@ -96,6 +97,30 @@ def parse_name(words: list[str] | None, short: str | None) -> str | None:
     if not words or not short:
         return None  # no command line: a kernel thread, or a process that has exited
     return label.redact([short])[0]
+
+
+MULTI_CALL = {"busybox", "toybox"}  # one program that is a hundred commands, each a link to it
+# What a command's name looks like. Twenty characters holds the longest there is, `start-stop-daemon`,
+# and is shorter than anything redaction takes for a token.
+_APPLET = re.compile(r"[a-z0-9_.\[-]{1,20}")
+
+
+def parse_applet(exe: str | None, words: list[str] | None) -> str | None:
+    """`busybox sleep` for a BusyBox or toybox command, or None when there is nothing to add.
+
+    Every command on Alpine is the one program, told which command to be by the first word of its
+    command line. That word is whatever the process says it is, and is believed nowhere else. Here
+    it is, and only so far: the program link must itself be `busybox` or `toybox`, which a process
+    cannot set, and the word must be a short plain one, which leaves no room for a path, a pair or
+    a token. Anything else stays `busybox`."""
+    program = os.path.basename(exe or "")
+    if program not in MULTI_CALL or not words:
+        return None
+    applet = os.path.basename(words[0])
+    applet = applet.removeprefix("-")  # a login shell is started as `-ash`
+    if applet == program or not _APPLET.fullmatch(applet):
+        return None
+    return f"{program} {label.redact([applet])[0]}"
 
 
 def parse_cmdline(raw: bytes) -> list[str] | None:
