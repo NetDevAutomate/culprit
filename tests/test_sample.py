@@ -32,6 +32,28 @@ def test_on_linux_a_process_is_filed_under_its_unit_or_container_when_it_has_one
     assert sample.family(None, None, "ssh.service") == "ssh.service"
 
 
+def test_a_unit_name_that_stands_for_many_units_keeps_the_program():
+    # `hc-hold-*.service` is every unit of that pattern at once: not one thing to restart, so the program is kept
+    assert sample.family("/usr/bin/node", None, "hc-hold-*.service") == "node (hc-hold-*.service)"
+    assert sample.family("/usr/bin/python3.12", None, "hc-hold-*.service") == "python3.12 (hc-hold-*.service)"
+    # a program that cannot be read is still filed under the units
+    assert sample.family(None, None, "hc-hold-*.service") == "hc-hold-*.service"
+    # one unit, or one container, is still named alone
+    assert sample.family("/usr/bin/node", None, "nginx.service") == "nginx.service"
+
+
+def test_usage_names_a_process_in_a_patterned_unit_with_its_program(monkeypatch):
+    # Arrange
+    monkeypatch.setattr(procs, "usage", lambda pid: Usage(1.0, 2, 3))
+    monkeypatch.setattr(procs, "parent", lambda pid: None)
+    monkeypatch.setattr(procs, "path", lambda pid: "/usr/bin/node")
+    monkeypatch.setattr(procs, "group", lambda pid: "hc-hold-*.service")
+    # Act
+    got = sample._usage([7])
+    # Assert
+    assert got[7][0] == "node (hc-hold-*.service)"
+
+
 def test_macos_has_no_groups_to_read():
     # Arrange / Act: only the Linux reader has one; anywhere else every process is ungrouped
     got = procs.group(os.getpid())

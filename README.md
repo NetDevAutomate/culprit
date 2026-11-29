@@ -133,7 +133,8 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
   shows; also containerd, podman, CRI-O and Kubernetes pods). Everything inside a container is
   the container's. A part of a unit's name that was drawn at random becomes `*`
   (`hc-hold-51675f08.service` is `hc-hold-*.service`), so the same job is the same row in every
-  sample. A process in no unit of its own (a login session, a terminal's tab, anything
+  sample. Such a name stands for many units at once, so there the program is kept as well:
+  `node (hc-hold-*.service)`. A process in no unit of its own (a login session, a terminal's tab, anything
   `systemd-run` named for you) is named by its program, as before. Unit names are chosen by
   whoever starts them, so they are redacted like a command line.
 - **BusyBox and toybox.** Every command on Alpine is one program. When the program really is

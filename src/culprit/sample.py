@@ -25,9 +25,15 @@ def family(path: str | None, parent_path: str | None = None, group: str | None =
     a helper holding 20 GB should not read as an anonymous `node`. Linux has no apps, and there a
     process in a systemd unit or a container is named by that (`group`), or every Python on the
     machine is one `python3.12` and every container one `runc`.
+
+    A group with `*` in it stands for many units at once (`hc-hold-*.service`): it is not one thing
+    to restart, and filed under it alone a hundred unrelated processes are one row. There the
+    program is kept, as it is for what an app starts: `node (hc-hold-*.service)`.
     """
-    if group:
+    if group and "*" not in group:
         return group
+    if group:
+        return f"{label.program(path)} ({group})" if path else group
     if not path:
         return "(unreadable)"
     if "/CoreSimulator/" in path:
@@ -45,8 +51,7 @@ def _usage(pids) -> dict[int, tuple[str, procs.Usage]]:
         used = procs.usage(pid)
         if used is not None:
             parent = procs.parent(pid)
-            group = procs.group(pid)
-            name = group or family(procs.path(pid), procs.path(parent) if parent else None)
+            name = family(procs.path(pid), procs.path(parent) if parent else None, procs.group(pid))
             out[pid] = (name, used)
     return out
 
