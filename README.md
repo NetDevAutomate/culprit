@@ -94,7 +94,8 @@ can let it do so unattended. Two things hold it in:
 - **Everything is logged, in order.** An action is recorded as planned before it is made, as
   applied with how to undo it, then as verified with the reading before and after. A change that
   did not improve the reading cannot be marked verified; it has to be reverted, and that is
-  logged too. The log (`~/.local/state/culprit/actions.jsonl`) is append-only.
+  logged too. The log (`~/.local/state/culprit/actions.jsonl`) is append-only, and
+  a log that is a symbolic link is refused, not written through.
 
 ```text
 $ culprit log
@@ -153,12 +154,17 @@ and the skill treats a refusal as a stop, but it cannot restrain an agent that i
 
 Command lines can hold tokens and passwords. Before anything is printed or saved, culprit replaces
 the value after a flag named like a secret (`--token`, `--api-key`), the value of a pair named like
-one (`API_KEY=…`), passwords inside URLs, and any long run of mixed letters and digits. A
+one (`API_KEY=…`), passwords inside URLs, and any long run of mixed letters and digits. Paths are
+kept, and a word is a path when it is written as one (it starts `/`, `./`, `../` or `~`); a slash
+in the middle of a word does not make it one. A process also chooses its own name, so control
+characters in a name or a stored row are shown as `?` and cannot move the cursor, clear a line or
+start a line of their own. A
 process's environment is never printed or saved: Linux keeps it in a file culprit does not open, and
 macOS hands it over in the same buffer as the command line, of which culprit keeps the command line
 alone. A program that overwrites its own arguments in memory decides what is found there, and that
 text is redacted like any other command line. The history file
-(`~/.local/state/culprit/history.jsonl`) is readable by you alone and capped at 2,000 samples.
+(`~/.local/state/culprit/history.jsonl`) is readable by you alone and capped at 2,000 samples. It
+is replaced by a newly made file each time, never written through a link left in its place.
 Nothing leaves the machine.
 
 ## Development

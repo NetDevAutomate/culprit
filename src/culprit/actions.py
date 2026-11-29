@@ -16,12 +16,13 @@ The log is append-only: entries are never edited or removed by this code.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import time
 from pathlib import Path
 
-from . import sample
+from . import label, sample
 
 # What an unattended run may do, and what each one means.
 ALLOWED = {
@@ -101,21 +102,33 @@ def check(entry: dict, earlier: list[dict], automatic: bool) -> None:
 
 
 def add(entry: dict, path: Path | None = None, automatic: bool = True, now: float | None = None) -> dict:
-    """Check an entry and append it. Returns the entry as written."""
+    """Check an entry and append it. Returns the entry as written.
+
+    A log that is a symbolic link is refused, not followed: an append through it would land in
+    whatever file the link names.
+    """
     path = path or log_path()
     check(entry, load(path), automatic)
     row = {"at": round(time.time() if now is None else now), "automatic": automatic,
            **{key: value for key, value in entry.items() if value is not None}}
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    except OSError as problem:
+        if problem.errno != errno.ELOOP:
+            raise
+        raise Refused(f"{path} is a symbolic link, and the action log is never written through one") from None
     with os.fdopen(fd, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row, separators=(",", ":")) + "\n")
     return row
 
 
 def line(row: dict) -> str:
+    """A logged action for the terminal. The words in a row are whatever its writer put there, so
+    each is cleaned of control characters: none can start a line of its own."""
+    text = lambda key, missing="": label.clean(row.get(key, missing))
     when = time.strftime("%d %b %H:%M", time.localtime(row.get("at", 0)))
-    numbers = f" ({row['before']:g} to {row['after']:g} {row.get('unit', '')})".rstrip() if "before" in row and "after" in row else ""
-    undo = f"\n      undo: {row['undo']}" if row.get("undo") else ""
-    return (f"{when}  {row.get('stage', '?'):8s} {row.get('kind', '?')}: {row.get('target', '?')}{numbers}\n"
-            f"      why: {row.get('why', '')}" + (f"\n      what: {row['change']}" if row.get("change") else "") + undo)
+    numbers = f" ({row['before']:g} to {row['after']:g} {text('unit')})".rstrip() if "before" in row and "after" in row else ""
+    undo = f"\n      undo: {text('undo')}" if row.get("undo") else ""
+    return (f"{when}  {text('stage', '?'):8s} {text('kind', '?')}: {text('target', '?')}{numbers}\n"
+            f"      why: {text('why')}" + (f"\n      what: {text('change')}" if row.get("change") else "") + undo)

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from . import label
+
 LIMITS = {
     "spawner_per_s": 3.0,      # one long-lived process starting this many processes a second
     "spawns_per_s": 20.0,      # the whole machine
@@ -29,7 +31,8 @@ class Finding:
     evidence: str
 
     def line(self) -> str:
-        return f"[{self.level}] {self.what} Suspect: {self.suspect}. ({self.evidence})"
+        # The suspect and the evidence carry names read back from the history file.
+        return label.clean(f"[{self.level}] {self.what} Suspect: {self.suspect}. ({self.evidence})")
 
 
 def _spawners(sample: dict) -> dict[str, float]:

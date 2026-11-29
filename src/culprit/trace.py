@@ -63,6 +63,11 @@ def observe(seconds: float, list_pids=procs.pids, read_proc=read, clock=time.mon
     Returns the processes running at the start, every process seen (those included) and the time
     really watched. A new process is read at once, then again on each pass while it lives: a fork
     shows its parent's program until it execs its own.
+
+    A pid can be given to a second process between two passes. The sign is a parent that changed
+    to something other than an ancestor, and the record is then replaced, so the newcomer is not
+    charged to the first one's parent. A parent that changed to an ancestor is an adoption (the
+    parent exited), and the record keeps who really started it.
     """
     known = {pid: read_proc(pid) for pid in list_pids()}
     base = dict(known)
@@ -78,12 +83,34 @@ def observe(seconds: float, list_pids=procs.pids, read_proc=read, clock=time.mon
                 alive.discard(pid)
                 continue
             again = read_proc(pid)
+            if again.ppid != known[pid].ppid and not _adopted(known[pid], again.ppid, known):
+                known[pid] = again
+                continue
             if again.path:
                 known[pid].path = again.path
             if again.argv:
                 known[pid].argv = again.argv
         sleep(pause)
     return base, known, clock() - start
+
+
+def _adopted(proc: Proc, parent: int | None, known: dict[int, Proc]) -> bool:
+    """Whether `parent`, read later, is still the same process's parent, not a second process's.
+
+    When a parent exits, its children pass to pid 1 or to the nearest ancestor that asked for
+    orphans (a subreaper): always an ancestor. No parent at all means the process went mid-read.
+    Pid 1 counts even when the chain up to it has a gap, since everything descends from it.
+    """
+    if parent is None or parent == 1:
+        return True
+    seen: set[int] = set()
+    pid = proc.ppid
+    while pid is not None and pid in known and pid not in seen:
+        seen.add(pid)
+        pid = known[pid].ppid
+        if pid == parent:
+            return True
+    return False
 
 
 def attribute(base: dict[int, Proc], known: dict[int, Proc], seconds: float, home: str | None = None,

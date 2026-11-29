@@ -16,7 +16,7 @@ import sys
 import time
 from dataclasses import asdict
 
-from . import __version__, actions, diagnose, procs, sample
+from . import __version__, actions, diagnose, label, procs, sample
 from . import trace as tracing
 
 
@@ -46,18 +46,21 @@ def show_trace(traced: tracing.Trace) -> None:
 
 
 def show_sample(row: dict) -> None:
+    """A sample for the terminal. It may have been read back from the history file, so its names are
+    cleaned here as well as where they were made."""
+    clean = label.clean
     cpu, memory, disk, spawns = row["cpu"], row["memory"], row["disk"], row["spawns"]
     print(f"{time.strftime('%H:%M', time.localtime(row['at']))}  CPU {cpu['user']:g}% user, {cpu['system']:g}% kernel, {cpu['idle']:g}% idle"
           f"  |  swap {memory['swap_used_gb']:g} of {memory['swap_total_gb']:g} GB, {memory['compressed_gb']:g} GB compressed,"
           f" pressure {memory['pressure']}  |  disk {disk['free_gb']:g} GB free  |  {spawns['per_second']:g} processes started a second")
     programs = row.get("by_program", {})
     for title, key, unit in (("CPU", "cpu_cores", "cores"), ("memory", "memory_gb", "GB"), ("disk writes", "written_mb_per_min", "MB/min")):
-        rows = ", ".join(f"{name} {value:g}" for name, value in list(programs.get(key, {}).items())[:6])
+        rows = ", ".join(f"{clean(name)} {value:g}" for name, value in list(programs.get(key, {}).items())[:6])
         print(f"  {title} ({unit}): {rows or 'nothing over the floor'}")
     print("  starting processes:")
     for spawner in spawns["spawners"][:6]:
-        mix = ", ".join(f"{n} {name}" for name, n in list(spawner["programs"].items())[:3])
-        print(f"    {spawner['per_second']:6.2f}/s  {spawner['who']}  ({mix})")
+        mix = ", ".join(f"{n} {clean(name)}" for name, n in list(spawner["programs"].items())[:3])
+        print(f"    {spawner['per_second']:6.2f}/s  {clean(spawner['who'])}  ({mix})")
 
 
 def show_findings(findings: list[diagnose.Finding]) -> None:

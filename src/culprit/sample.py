@@ -9,6 +9,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -113,13 +114,24 @@ def load(path: Path | None = None) -> list[dict]:
 
 
 def save(sample: dict, path: Path | None = None) -> Path:
-    """Append a sample. The file is this user's only (command lines are redacted, but still private)."""
+    """Append a sample. The file is this user's only (command lines are redacted, but still private).
+
+    The rows are written to a new file under a name nobody could have guessed, which then takes
+    the history's place. So nothing already sitting in the directory is ever opened for writing: a
+    link left at a known name cannot send the write to another file.
+    """
     path = path or history_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = load(path)[-(KEEP_SAMPLES - 1):] + [sample]
-    temp = path.with_suffix(".tmp")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
-    os.replace(temp, path)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp")  # new, 0600, never through a link
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+        os.replace(temp, path)  # replaces a link at `path` itself, not what it points to
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
     return path
